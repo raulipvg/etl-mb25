@@ -59,7 +59,7 @@ def run() -> None:
     settings = Settings.from_env()
     _log(
         "INFO",
-        "etl_start",
+        "etl_inicio",
         settings.run_id,
         trigger_type=settings.trigger_type,
         requested_by=settings.requested_by,
@@ -93,14 +93,14 @@ def run() -> None:
         )
         _log(
             "INFO",
-            "extract_complete",
+            "extraccion_completa",
             settings.run_id,
             rows_extracted=rows_extracted,
             pages=extract_result.pages,
         )
 
         if rows_extracted == 0 and settings.fail_on_zero_rows:
-            raise RuntimeError("No rows extracted from source")
+            raise RuntimeError("No se extrajeron filas desde la fuente")
 
         if rows_extracted == 0:
             no_data_time = _utc_now()
@@ -110,7 +110,7 @@ def run() -> None:
                 started_at=no_data_time,
                 ended_at=no_data_time,
                 status="success",
-                message="No rows extracted. Pipeline finished without load.",
+                message="No se extrajeron filas. El pipeline finalizo sin carga.",
                 rows_affected=0,
             )
             ops.complete_run(
@@ -119,7 +119,7 @@ def run() -> None:
                 rows_loaded_raw=0,
                 gcs_uri="",
             )
-            _log("INFO", "etl_success_no_data", settings.run_id)
+            _log("INFO", "etl_exitoso_sin_datos", settings.run_id)
             return
 
         enrich_started = _utc_now()
@@ -150,7 +150,7 @@ def run() -> None:
             message=gcs_uri,
             rows_affected=rows_extracted,
         )
-        _log("INFO", "raw_gcs_uploaded", settings.run_id, gcs_uri=gcs_uri)
+        _log("INFO", "raw_gcs_cargado", settings.run_id, gcs_uri=gcs_uri)
 
         load_started = _utc_now()
         raw_table_id = ensure_raw_dataset_and_table(bq_client, settings)
@@ -172,7 +172,7 @@ def run() -> None:
         )
         _log(
             "INFO",
-            "raw_bq_loaded",
+            "raw_bq_cargado",
             settings.run_id,
             table=raw_table_id,
             rows_loaded=rows_loaded_raw,
@@ -214,7 +214,7 @@ def run() -> None:
             rows_loaded_raw=rows_loaded_raw,
             gcs_uri=gcs_uri,
         )
-        _log("INFO", "etl_success", settings.run_id)
+        _log("INFO", "etl_exitoso", settings.run_id)
 
     except Exception as exc:  # noqa: BLE001
         failed_ended_at = _utc_now()
@@ -234,7 +234,7 @@ def run() -> None:
             error_code=exc.__class__.__name__,
             error_message=str(exc),
         )
-        _log("ERROR", "etl_failed", settings.run_id, error=str(exc))
+        _log("ERROR", "etl_fallido", settings.run_id, error=str(exc))
         raise
     finally:
         if local_parquet_path and os.path.exists(local_parquet_path):

@@ -36,7 +36,7 @@ def _hash_row(row: dict[str, Any]) -> str:
 
 
 def enrich_records(records: list[dict[str, Any]], run_id: str, source: str) -> list[dict[str, Any]]:
-    ingestion_ts = datetime.now(timezone.utc).isoformat()
+    ingestion_ts = datetime.now(timezone.utc)
     enriched: list[dict[str, Any]] = []
     for row in records:
         normalized = {field: str(row.get(field, "")) for field in FIELD_ORDER}
@@ -61,7 +61,15 @@ def write_local_parquet(
         df = pd.DataFrame(records)
     else:
         df = pd.DataFrame(columns=columns)
-    df.to_parquet(local_path, index=False)
+    # BigQuery load from Parquet is stable with timestamp micros (not nanos).
+    if "_ingestion_ts" in df.columns:
+        df["_ingestion_ts"] = pd.to_datetime(df["_ingestion_ts"], utc=True).dt.tz_convert(None)
+    df.to_parquet(
+        local_path,
+        index=False,
+        coerce_timestamps="us",
+        allow_truncated_timestamps=True,
+    )
     return local_path
 
 

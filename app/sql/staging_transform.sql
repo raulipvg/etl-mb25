@@ -23,7 +23,10 @@ CREATE TABLE IF NOT EXISTS `{project}.{staging_dataset}.{staging_table}` (
 )
 PARTITION BY requirement_date
 CLUSTER BY plant, material_number, reservation_number
-OPTIONS(require_partition_filter = TRUE);
+OPTIONS(require_partition_filter = FALSE);
+
+ALTER TABLE `{project}.{staging_dataset}.{staging_table}`
+SET OPTIONS (require_partition_filter = FALSE);
 
 MERGE `{project}.{staging_dataset}.{staging_table}` T
 USING (

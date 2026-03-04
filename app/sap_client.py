@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -46,11 +47,23 @@ def extract_mb25_records(settings: Settings) -> ExtractResult:
             request_payload = payload.copy()
             request_payload["page_token"] = next_token
 
-            response = client.post(
-                f"{settings.sap_mock_base_url}/rfc/Z_MB25_EXTRACT",
-                json=request_payload,
-                headers=headers,
-            )
+            response: httpx.Response | None = None
+            for attempt in range(1, settings.request_retry_attempts + 1):
+                response = client.post(
+                    f"{settings.sap_mock_base_url}/rfc/Z_MB25_EXTRACT",
+                    json=request_payload,
+                    headers=headers,
+                )
+                # Retry only transient server-side failures.
+                if response.status_code not in {500, 502, 503, 504}:
+                    break
+                if attempt < settings.request_retry_attempts:
+                    backoff = min(
+                        settings.request_retry_backoff_seconds * (2 ** (attempt - 1)),
+                        settings.request_retry_max_backoff_seconds,
+                    )
+                    time.sleep(backoff)
+            assert response is not None
             response.raise_for_status()
             body = response.json()
 
