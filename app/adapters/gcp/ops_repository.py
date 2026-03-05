@@ -15,14 +15,17 @@ class OpsRepository:
     def __init__(self, client: bigquery.Client, settings: Settings) -> None:
         self.client = client
         self.settings = settings
+        # Tabla de estado global por corrida ETL.
         self.runs_table_id = (
             f"{settings.project_id}.{settings.ops_dataset}.{settings.ops_runs_table}"
         )
+        # Tabla de detalle por paso dentro de cada corrida.
         self.steps_table_id = (
             f"{settings.project_id}.{settings.ops_dataset}.{settings.ops_steps_table}"
         )
 
     def ensure_objects(self) -> None:
+        # Crea dataset/tablas de ops si no existen para que el pipeline sea auto-contenido.
         dataset_id = f"{self.settings.project_id}.{self.settings.ops_dataset}"
         dataset = bigquery.Dataset(dataset_id)
         dataset.location = self.settings.region
@@ -63,6 +66,7 @@ class OpsRepository:
         self.client.create_table(steps_table, exists_ok=True)
 
     def upsert_run_start(self) -> None:
+        # MERGE idempotente: permite reintentos sin duplicar la corrida en runs.
         query = f"""
         MERGE `{self.runs_table_id}` T
         USING (
@@ -134,6 +138,7 @@ class OpsRepository:
         error_code: str = "",
         error_message: str = "",
     ) -> None:
+        # Cierra la corrida con metricas finales y estado terminal (success/failed).
         query = f"""
         UPDATE `{self.runs_table_id}`
         SET
@@ -160,6 +165,7 @@ class OpsRepository:
                     bigquery.ScalarQueryParameter("gcs_uri", "STRING", gcs_uri),
                     bigquery.ScalarQueryParameter("error_code", "STRING", error_code),
                     bigquery.ScalarQueryParameter(
+                        # Limita largo para evitar errores de insercion por strings extensos.
                         "error_message", "STRING", error_message[:900]
                     ),
                     bigquery.ScalarQueryParameter("run_id", "STRING", self.settings.run_id),
@@ -177,6 +183,7 @@ class OpsRepository:
         message: str = "",
         rows_affected: int | None = None,
     ) -> None:
+        # Registro append-only del resultado de cada paso del pipeline.
         duration = (ended_at - started_at).total_seconds()
         rows = [
             {
@@ -193,4 +200,5 @@ class OpsRepository:
         ]
         errors = self.client.insert_rows_json(self.steps_table_id, rows)
         if errors:
+            # Falla fuerte para no perder observabilidad en caso de error de escritura.
             raise RuntimeError(f"Unable to insert step row: {errors}")

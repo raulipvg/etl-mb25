@@ -19,6 +19,7 @@ from .steps.load_raw_bq import run_load_raw_bq
 from .steps.transform_analytics import ensure_analytics_dataset, run_analytics_transform
 from .steps.write_raw_gcs import run_write_raw_gcs
 
+# Schema estable para evitar drift de tipos entre chunks al escribir parquet.
 PARQUET_SCHEMA = pa.schema(
     [pa.field(field, pa.string()) for field in FIELD_ORDER]
     + [
@@ -40,6 +41,7 @@ def _record_step(
     message: str,
     rows_affected: int | None = None,
 ) -> None:
+    # Centraliza el contrato de escritura de pasos operativos en BigQuery ops.
     ops.log_step(
         step_name=step_name,
         status=status,
@@ -51,7 +53,9 @@ def _record_step(
 
 
 def _chunk_to_table(records: list[dict[str, Any]]) -> pa.Table:
+    # Orden fijo de columnas para mantener consistencia de schema en raw.
     df = pd.DataFrame(records, columns=ENRICHED_COLUMNS)
+    # BigQuery espera timestamp sin zona en parquet; convertimos desde UTC aware.
     df["_ingestion_ts"] = pd.to_datetime(df["_ingestion_ts"], utc=True).dt.tz_convert(None)
     return pa.Table.from_pandas(df, schema=PARQUET_SCHEMA, preserve_index=False)
 
@@ -75,6 +79,7 @@ def run_pipeline(settings: Settings) -> None:
     gcs_uri = ""
     local_parquet_path = ""
     parquet_writer: pq.ParquetWriter | None = None
+    # Unico timestamp de ingestion para toda la corrida.
     run_ingestion_ts = utc_now()
     extract_buffer: list[dict[str, Any]] = []
 
@@ -93,6 +98,7 @@ def run_pipeline(settings: Settings) -> None:
                 ingestion_ts=run_ingestion_ts,
             )
             if parquet_writer is None:
+                # Creacion lazy: evita generar archivo vacio cuando no hay datos.
                 os.makedirs(settings.local_tmp_dir, exist_ok=True)
                 local_parquet_path = os.path.join(
                     settings.local_tmp_dir,
@@ -101,6 +107,7 @@ def run_pipeline(settings: Settings) -> None:
                 parquet_writer = pq.ParquetWriter(local_parquet_path, schema=PARQUET_SCHEMA)
             parquet_writer.write_table(_chunk_to_table(enriched_chunk))
 
+        # 1) Extraccion paginada y enriquecimiento por chunks en memoria acotada.
         extract_started = utc_now()
         for page_records in run_extract_pages(settings):
             pages += 1
@@ -141,6 +148,7 @@ def run_pipeline(settings: Settings) -> None:
             raise RuntimeError("No se extrajeron filas desde la fuente")
 
         if rows_extracted == 0:
+            # Salida controlada cuando la fuente no retorna filas.
             no_data_time = utc_now()
             _record_step(
                 ops=ops,
@@ -163,6 +171,7 @@ def run_pipeline(settings: Settings) -> None:
         if not local_parquet_path:
             raise RuntimeError("No se genero archivo parquet local para carga raw")
 
+        # 2) Subida del parquet consolidado a GCS.
         write_started = utc_now()
         gcs_uri = run_write_raw_gcs(
             storage_client,
@@ -181,6 +190,7 @@ def run_pipeline(settings: Settings) -> None:
         )
         log_event("INFO", "raw_gcs_cargado", settings.run_id, gcs_uri=gcs_uri)
 
+        # 3) Carga append del archivo raw en BigQuery.
         load_started = utc_now()
         raw_table_id = run_load_raw_bq(
             bq_client,
@@ -207,6 +217,7 @@ def run_pipeline(settings: Settings) -> None:
         )
 
         if settings.enable_transforms:
+            # 4) Transformacion opcional raw -> analytics.
             ensure_analytics_dataset(bq_client, settings)
 
             analytics_started = utc_now()
@@ -233,6 +244,7 @@ def run_pipeline(settings: Settings) -> None:
         log_event("INFO", "etl_exitoso", settings.run_id)
 
     except Exception as exc:  # noqa: BLE001
+        # En error: registrar paso de fallo, cerrar corrida y relanzar excepcion.
         failed_ended_at = utc_now()
         _record_step(
             ops=ops,
@@ -253,6 +265,7 @@ def run_pipeline(settings: Settings) -> None:
         log_event("ERROR", "etl_fallido", settings.run_id, error=str(exc))
         raise
     finally:
+        # Limpieza defensiva de recursos locales.
         if parquet_writer is not None:
             parquet_writer.close()
         if local_parquet_path and os.path.exists(local_parquet_path):
