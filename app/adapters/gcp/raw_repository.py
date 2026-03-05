@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from google.cloud import bigquery
 
-from .config import Settings
+from ...core.settings import Settings
 
 
 def ensure_raw_dataset_and_table(client: bigquery.Client, settings: Settings) -> str:

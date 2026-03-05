@@ -61,8 +61,6 @@ class Settings:
     gcs_raw_prefix: str
     raw_dataset: str
     raw_table: str
-    staging_dataset: str
-    staging_table: str
     analytics_dataset: str
     analytics_table: str
     ops_dataset: str
@@ -111,8 +109,6 @@ class Settings:
             gcs_raw_prefix=os.getenv("GCS_RAW_PREFIX", "mb25/raw"),
             raw_dataset=os.getenv("BQ_RAW_DATASET", "raw"),
             raw_table=os.getenv("BQ_RAW_TABLE", "mb25_reservations_raw"),
-            staging_dataset=os.getenv("BQ_STAGING_DATASET", "staging"),
-            staging_table=os.getenv("BQ_STAGING_TABLE", "mb25_reservations"),
             analytics_dataset=os.getenv("BQ_ANALYTICS_DATASET", "analytics"),
             analytics_table=os.getenv("BQ_ANALYTICS_TABLE", "mb25_open_reservations"),
             ops_dataset=os.getenv("BQ_OPS_DATASET", "ops"),

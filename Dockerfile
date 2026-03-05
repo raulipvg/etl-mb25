@@ -9,4 +9,4 @@ COPY app ./app
 
 ENV PYTHONUNBUFFERED=1
 
-CMD ["python", "-m", "app.main"]
+CMD ["python", "-m", "app.entrypoints.mb25_job"]

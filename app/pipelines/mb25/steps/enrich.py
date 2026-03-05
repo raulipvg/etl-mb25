@@ -7,9 +7,6 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from google.cloud import storage
-
-from .config import Settings
 
 
 FIELD_ORDER = [
@@ -61,7 +58,6 @@ def write_local_parquet(
         df = pd.DataFrame(records)
     else:
         df = pd.DataFrame(columns=columns)
-    # BigQuery load from Parquet is stable with timestamp micros (not nanos).
     if "_ingestion_ts" in df.columns:
         df["_ingestion_ts"] = pd.to_datetime(df["_ingestion_ts"], utc=True).dt.tz_convert(None)
     df.to_parquet(
@@ -71,24 +67,3 @@ def write_local_parquet(
         allow_truncated_timestamps=True,
     )
     return local_path
-
-
-def upload_file_to_gcs(
-    storage_client: storage.Client,
-    *,
-    bucket_name: str,
-    source_path: str,
-    destination_path: str,
-) -> str:
-    bucket = storage_client.bucket(bucket_name)
-    blob = bucket.blob(destination_path)
-    blob.upload_from_filename(source_path)
-    return f"gs://{bucket_name}/{destination_path}"
-
-
-def build_gcs_path(settings: Settings, run_id: str) -> str:
-    extract_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    return (
-        f"{settings.gcs_raw_prefix}/extract_date={extract_date}/"
-        f"run_id={run_id}/mb25.parquet"
-    )

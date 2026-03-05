@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from .config import Settings
+from ...core.settings import Settings
 
 
 @dataclass
@@ -54,7 +54,6 @@ def extract_mb25_records(settings: Settings) -> ExtractResult:
                     json=request_payload,
                     headers=headers,
                 )
-                # Retry only transient server-side failures.
                 if response.status_code not in {500, 502, 503, 504}:
                     break
                 if attempt < settings.request_retry_attempts:

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 from google.cloud import bigquery
 
-from .config import Settings
+from ...core.settings import Settings
 
 
 def _utc_now() -> datetime:
