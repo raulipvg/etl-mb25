@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-from ....adapters.sap.client import ExtractResult, extract_mb25_records
+from collections.abc import Iterator
+from typing import Any
+
+from ....adapters.sap.client import iter_mb25_pages
 from ....core.settings import Settings
 
 
-def run_extract(settings: Settings) -> ExtractResult:
-    return extract_mb25_records(settings)
+def run_extract_pages(settings: Settings) -> Iterator[list[dict[str, Any]]]:
+    return iter_mb25_pages(settings)

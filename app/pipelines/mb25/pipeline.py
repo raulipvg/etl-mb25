@@ -2,18 +2,32 @@ from __future__ import annotations
 
 import os
 from datetime import datetime
+from typing import Any
 
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 from google.cloud import bigquery
 from google.cloud import storage
 
 from ...adapters.gcp.ops_repository import OpsRepository
 from ...core.logger import log_event, utc_now
 from ...core.settings import Settings
-from .steps.enrich import enrich_records, write_local_parquet
-from .steps.extract import run_extract
+from .steps.enrich import ENRICHED_COLUMNS, FIELD_ORDER, enrich_records
+from .steps.extract import run_extract_pages
 from .steps.load_raw_bq import run_load_raw_bq
 from .steps.transform_analytics import ensure_analytics_dataset, run_analytics_transform
 from .steps.write_raw_gcs import run_write_raw_gcs
+
+PARQUET_SCHEMA = pa.schema(
+    [pa.field(field, pa.string()) for field in FIELD_ORDER]
+    + [
+        pa.field("_run_id", pa.string()),
+        pa.field("_ingestion_ts", pa.timestamp("us")),
+        pa.field("_source", pa.string()),
+        pa.field("_row_hash", pa.string()),
+    ]
+)
 
 
 def _record_step(
@@ -36,6 +50,12 @@ def _record_step(
     )
 
 
+def _chunk_to_table(records: list[dict[str, Any]]) -> pa.Table:
+    df = pd.DataFrame(records, columns=ENRICHED_COLUMNS)
+    df["_ingestion_ts"] = pd.to_datetime(df["_ingestion_ts"], utc=True).dt.tz_convert(None)
+    return pa.Table.from_pandas(df, schema=PARQUET_SCHEMA, preserve_index=False)
+
+
 def run_pipeline(settings: Settings) -> None:
     log_event(
         "INFO",
@@ -51,16 +71,54 @@ def run_pipeline(settings: Settings) -> None:
 
     rows_extracted = 0
     rows_loaded_raw = 0
+    pages = 0
     gcs_uri = ""
     local_parquet_path = ""
+    parquet_writer: pq.ParquetWriter | None = None
+    run_ingestion_ts = utc_now()
+    extract_buffer: list[dict[str, Any]] = []
 
     ops.ensure_objects()
     ops.upsert_run_start()
 
     try:
+        def _flush_chunk(records: list[dict[str, Any]]) -> None:
+            nonlocal parquet_writer, local_parquet_path
+            if not records:
+                return
+            enriched_chunk = enrich_records(
+                records,
+                run_id=settings.run_id,
+                source=settings.sap_mock_base_url,
+                ingestion_ts=run_ingestion_ts,
+            )
+            if parquet_writer is None:
+                os.makedirs(settings.local_tmp_dir, exist_ok=True)
+                local_parquet_path = os.path.join(
+                    settings.local_tmp_dir,
+                    f"mb25_{settings.run_id}.parquet",
+                )
+                parquet_writer = pq.ParquetWriter(local_parquet_path, schema=PARQUET_SCHEMA)
+            parquet_writer.write_table(_chunk_to_table(enriched_chunk))
+
         extract_started = utc_now()
-        extract_result = run_extract(settings)
-        rows_extracted = len(extract_result.records)
+        for page_records in run_extract_pages(settings):
+            pages += 1
+            rows_extracted += len(page_records)
+            if page_records:
+                extract_buffer.extend(page_records)
+                if len(extract_buffer) >= settings.enrich_chunk_rows:
+                    _flush_chunk(extract_buffer)
+                    extract_buffer.clear()
+
+        if extract_buffer:
+            _flush_chunk(extract_buffer)
+            extract_buffer.clear()
+
+        if parquet_writer is not None:
+            parquet_writer.close()
+            parquet_writer = None
+
         extract_ended = utc_now()
         _record_step(
             ops=ops,
@@ -68,7 +126,7 @@ def run_pipeline(settings: Settings) -> None:
             started_at=extract_started,
             ended_at=extract_ended,
             status="success",
-            message=f"pages={extract_result.pages}",
+            message=f"pages={pages}",
             rows_affected=rows_extracted,
         )
         log_event(
@@ -76,7 +134,7 @@ def run_pipeline(settings: Settings) -> None:
             "extraccion_completa",
             settings.run_id,
             rows_extracted=rows_extracted,
-            pages=extract_result.pages,
+            pages=pages,
         )
 
         if rows_extracted == 0 and settings.fail_on_zero_rows:
@@ -102,28 +160,21 @@ def run_pipeline(settings: Settings) -> None:
             log_event("INFO", "etl_exitoso_sin_datos", settings.run_id)
             return
 
-        enrich_started = utc_now()
-        enriched = enrich_records(
-            extract_result.records,
-            run_id=settings.run_id,
-            source=settings.sap_mock_base_url,
-        )
-        local_parquet_path = write_local_parquet(
-            enriched,
-            local_tmp_dir=settings.local_tmp_dir,
-            run_id=settings.run_id,
-        )
+        if not local_parquet_path:
+            raise RuntimeError("No se genero archivo parquet local para carga raw")
+
+        write_started = utc_now()
         gcs_uri = run_write_raw_gcs(
             storage_client,
             settings=settings,
             local_parquet_path=local_parquet_path,
         )
-        enrich_ended = utc_now()
+        write_ended = utc_now()
         _record_step(
             ops=ops,
             step_name="write_gcs_raw",
-            started_at=enrich_started,
-            ended_at=enrich_ended,
+            started_at=write_started,
+            ended_at=write_ended,
             status="success",
             message=gcs_uri,
             rows_affected=rows_extracted,
@@ -202,5 +253,7 @@ def run_pipeline(settings: Settings) -> None:
         log_event("ERROR", "etl_fallido", settings.run_id, error=str(exc))
         raise
     finally:
+        if parquet_writer is not None:
+            parquet_writer.close()
         if local_parquet_path and os.path.exists(local_parquet_path):
             os.remove(local_parquet_path)

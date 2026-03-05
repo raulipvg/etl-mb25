@@ -57,6 +57,7 @@ class Settings:
     request_retry_backoff_seconds: float
     request_retry_max_backoff_seconds: float
     max_pages: int
+    enrich_chunk_rows: int
     gcs_raw_bucket: str
     gcs_raw_prefix: str
     raw_dataset: str
@@ -83,6 +84,10 @@ class Settings:
             "SAP_MOCK_BASE_URL", DEFAULT_SAP_MOCK_BASE_URL
         ).rstrip("/")
         gcs_raw_bucket = os.getenv("GCS_RAW_BUCKET", DEFAULT_GCS_RAW_BUCKET)
+        sap_page_size = _env_int("SAP_PAGE_SIZE", 500)
+        enrich_chunk_rows = _env_int("ENRICH_CHUNK_ROWS", 20000)
+        if enrich_chunk_rows < sap_page_size:
+            raise ValueError("ENRICH_CHUNK_ROWS must be greater than or equal to SAP_PAGE_SIZE")
 
         return Settings(
             project_id=project_id,
@@ -91,7 +96,7 @@ class Settings:
             sap_mock_token=os.getenv("SAP_MOCK_TOKEN", DEFAULT_SAP_MOCK_TOKEN),
             sap_from_date=os.getenv("SAP_FROM_DATE", _default_from_date()),
             sap_to_date=os.getenv("SAP_TO_DATE", _default_to_date()),
-            sap_page_size=_env_int("SAP_PAGE_SIZE", 500),
+            sap_page_size=sap_page_size,
             sap_werks=_env_csv("SAP_FILTER_WERKS"),
             sap_lgort=_env_csv("SAP_FILTER_LGORT"),
             sap_matnr=_env_csv("SAP_FILTER_MATNR"),
@@ -105,6 +110,7 @@ class Settings:
                 0.1, float(os.getenv("SAP_REQUEST_RETRY_MAX_BACKOFF_SECONDS", "10.0"))
             ),
             max_pages=_env_int("SAP_MAX_PAGES", 3000),
+            enrich_chunk_rows=enrich_chunk_rows,
             gcs_raw_bucket=gcs_raw_bucket,
             gcs_raw_prefix=os.getenv("GCS_RAW_PREFIX", "mb25/raw"),
             raw_dataset=os.getenv("BQ_RAW_DATASET", "raw"),

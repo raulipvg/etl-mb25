@@ -11,7 +11,6 @@ Este servicio ejecuta un ETL de reservas MB25 con enfoque de produccion:
 
 Diseno actual:
 
-- no usa capa `staging`,
 - transforma directo `raw -> analytics`,
 - mantiene trazabilidad por `run_id` y pasos.
 
